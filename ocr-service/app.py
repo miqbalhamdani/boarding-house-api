@@ -33,10 +33,11 @@ async def lifespan(app: FastAPI):
     # Load at startup, not lazily: the compose healthcheck then gates the API
     # on real readiness, and the first scan doesn't eat a model load inside
     # the worker's 60s budget. Screenshots are upright, so the orientation
-    # and unwarping stages are disabled. The latin recognition model covers
-    # Indonesian text.
+    # and unwarping stages are disabled. Indonesian is plain-ASCII Latin, so
+    # the English PP-OCRv5 recognition model covers it (there is no 'latin'
+    # model in the default v5 pipeline).
     ocr = PaddleOCR(
-        lang="latin",
+        lang="en",
         use_doc_orientation_classify=False,
         use_doc_unwarping=False,
         use_textline_orientation=False,

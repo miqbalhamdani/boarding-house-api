@@ -161,6 +161,33 @@ func TestParseReceipt_Receipts(t *testing.T) {
 				TransferDate: timePtr(time.Date(2026, 7, 4, 17, 0, 0, 0, time.UTC)),
 			},
 		},
+		// Verbatim PaddleOCR output for a BCA-style screenshot: labels and
+		// values are separate lines because they sit in separate columns.
+		"real OCR output with label and value columns": {
+			lines: lines(
+				"m-BCA",
+				"m-Transfer BERHASIL",
+				"Tanggal",
+				"08/07/2026 10:12:45 WIB",
+				"Ke",
+				"1234567890",
+				"BUDI SANTOSO",
+				"Jumlah",
+				"Rp 2.000.000,00",
+				"Berita",
+				"Sewa kamar Juli",
+				"No. Ref",
+				"95123ABC456",
+			),
+			want: Result{
+				Amount:             intPtr(2000000),
+				TransferDate:       timePtr(time.Date(2026, 7, 8, 3, 12, 45, 0, time.UTC)),
+				PaymentMethod:      strPtr("bank_transfer"),
+				SenderBank:         strPtr("BCA"),
+				DestinationAccount: strPtr("1234567890"),
+				ReferenceNumber:    strPtr("95123ABC456"),
+			},
+		},
 		"sumber dana is not the DANA wallet": {
 			lines: lines("Sumber Dana", "BUDI SANTOSO", "Rp 300.000"),
 			want: Result{

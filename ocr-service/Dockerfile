@@ -13,7 +13,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 # Bake the detection/recognition models into the image so container start
 # needs no network and the healthcheck turns green fast. Keep this layer
 # after pip install and before the code copy so app.py edits reuse it.
-RUN python -c "from paddleocr import PaddleOCR; PaddleOCR(lang='latin', use_doc_orientation_classify=False, use_doc_unwarping=False, use_textline_orientation=False)"
+RUN python -c "from paddleocr import PaddleOCR; PaddleOCR(lang='en', use_doc_orientation_classify=False, use_doc_unwarping=False, use_textline_orientation=False)"
 
 COPY app.py .
 
