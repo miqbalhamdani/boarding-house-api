@@ -111,6 +111,17 @@ func (s *MinioStore) PresignPost(ctx context.Context, key, contentType string, m
 	return u.String(), fields, nil
 }
 
+// Get returns the object's content. The caller must Close the reader. Note
+// that minio fetches lazily: a missing key surfaces as an error on the first
+// Read, not here.
+func (s *MinioStore) Get(ctx context.Context, key string) (io.ReadCloser, error) {
+	obj, err := s.client.GetObject(ctx, s.bucket, key, minio.GetObjectOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("get object: %w", err)
+	}
+	return obj, nil
+}
+
 func (s *MinioStore) Stat(ctx context.Context, key string) (*ObjectInfo, error) {
 	info, err := s.client.StatObject(ctx, s.bucket, key, minio.StatObjectOptions{})
 	if err != nil {
