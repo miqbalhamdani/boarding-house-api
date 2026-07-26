@@ -52,6 +52,10 @@ type Config struct {
 	ProofScanIntervalSecond int    `mapstructure:"PROOF_SCAN_INTERVAL_SECONDS"`
 	ProofScanBatch          int    `mapstructure:"PROOF_SCAN_BATCH"`
 	ProofScanMaxAttempts    int    `mapstructure:"PROOF_SCAN_MAX_ATTEMPTS"`
+	// ProofScanPaddleURL is the base URL of the PaddleOCR sidecar
+	// (ocr-service/). Deliberately empty by default: PROOF_SCANNER=paddle
+	// without a URL degrades to the noop scanner instead of failing startup.
+	ProofScanPaddleURL string `mapstructure:"PADDLE_OCR_URL"`
 }
 
 // Load reads configuration from the environment, falling back to a local
@@ -85,6 +89,7 @@ func Load() (*Config, error) {
 	v.SetDefault("PROOF_SCAN_INTERVAL_SECONDS", 30)
 	v.SetDefault("PROOF_SCAN_BATCH", 5)
 	v.SetDefault("PROOF_SCAN_MAX_ATTEMPTS", 3)
+	v.SetDefault("PADDLE_OCR_URL", "")
 
 	v.SetConfigName(".env")
 	v.SetConfigType("env")

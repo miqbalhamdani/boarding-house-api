@@ -63,18 +63,40 @@ func (NoopScanner) Scan(context.Context, string) (*Result, error) {
 	return nil, ErrIncomplete
 }
 
-// ScannerNoop is the only implementation registered today.
-const ScannerNoop = "noop"
+// Registered implementation names for PROOF_SCANNER.
+const (
+	ScannerNoop   = "noop"
+	ScannerPaddle = "paddle"
+)
+
+// Deps carries what real scanner implementations need. The noop scanner
+// ignores it.
+type Deps struct {
+	// Objects fetches proof image bytes from the object store.
+	Objects ObjectGetter
+	// PaddleURL is the base URL of the PaddleOCR sidecar (ocr-service/).
+	PaddleURL string
+}
 
 // New returns the Scanner named by kind.
 //
-// Unknown names fall back to the no-op scanner rather than failing startup: a
-// mistyped PROOF_SCANNER should degrade to manual review, not take the API down.
-// Adding a real implementation means adding a case here — nothing else changes,
-// because the verdict is derived outside the scanner.
-func New(kind string) Scanner {
-	if kind != ScannerNoop && kind != "" {
+// Unknown names and incomplete configuration fall back to the no-op scanner
+// rather than failing startup: a mistyped PROOF_SCANNER should degrade to
+// manual review, not take the API down. Adding a real implementation means
+// adding a case here — nothing else changes, because the verdict is derived
+// outside the scanner.
+func New(kind string, deps Deps) Scanner {
+	switch kind {
+	case ScannerPaddle:
+		if deps.PaddleURL == "" || deps.Objects == nil {
+			slog.Warn("PROOF_SCANNER=paddle needs PADDLE_OCR_URL and object storage, falling back to manual review")
+			return NoopScanner{}
+		}
+		return NewPaddleScanner(deps.Objects, deps.PaddleURL)
+	case ScannerNoop, "":
+		return NoopScanner{}
+	default:
 		slog.Warn("unknown PROOF_SCANNER, falling back to manual review", "requested", kind)
+		return NoopScanner{}
 	}
-	return NoopScanner{}
 }

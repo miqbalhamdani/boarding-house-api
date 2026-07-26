@@ -133,7 +133,7 @@ func run() error {
 	// recommendation onto the proof row — verifying a payment stays a human action.
 	proofScanWorker := worker.NewProofScanWorker(
 		paymentProofRepo,
-		proofscan.New(cfg.ProofScanner),
+		proofscan.New(cfg.ProofScanner, proofscan.Deps{Objects: objectStore, PaddleURL: cfg.ProofScanPaddleURL}),
 		time.Duration(cfg.ProofScanIntervalSecond)*time.Second,
 		cfg.ProofScanBatch,
 		cfg.ProofScanMaxAttempts,
