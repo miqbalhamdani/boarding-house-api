@@ -66,7 +66,13 @@ func (s *tenantPortalService) GetBill(ctx context.Context, billID, tenantID, own
 	return s.repo.GetBill(ctx, billID, tenantID, ownerID)
 }
 
+// ListPayments returns the tenant's payment history. An unset status resolves to
+// `verified`, so the default history is settled payments only — a proof still
+// awaiting the owner's review must not read as "paid".
 func (s *tenantPortalService) ListPayments(ctx context.Context, tenantID, ownerID string, f model.TenantListPaymentsFilter) (*model.ListPaymentsResult, error) {
+	if f.Status == "" {
+		f.Status = model.PaymentVerified
+	}
 	return s.repo.ListPayments(ctx, tenantID, ownerID, f)
 }
 

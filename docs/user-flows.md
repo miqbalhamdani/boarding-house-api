@@ -77,17 +77,47 @@ Tenant logs in to tenant portal
 → system changes room status to occupied
 ```
 
-## 6. Owner Records Manual Payment Backup
+## 6. Owner Records a Payment Directly
 
 ```text
 Owner opens Bill Detail
-→ clicks Record Manual Payment
+→ clicks Record Payment
 → enters amount equal to bill amount
 → enters payment method and reference
+→ optionally attaches a receipt they received out of band
 → system validates full amount
-→ system creates payment record
+→ system creates a verified payment record
 → system marks bill as paid
 → if this is first bill, tenant and room assignment become active
+```
+
+If a tenant has already submitted a proof for that bill, this is blocked with a
+conflict: the owner reviews that claim (flow 6b) instead of recording over it.
+
+## 6b. Tenant Submits Payment Proof, Owner Reviews
+
+```text
+Tenant opens Bill Detail
+→ taps Upload Payment Proof
+→ picks the transfer receipt image
+→ app requests a presigned upload URL and uploads the file directly to the store
+→ app submits the object key
+→ system creates a payment record with status pending_review
+→ bill stays unpaid; nothing is activated
+→ tenant sees "Under review"
+   (uploading again replaces the proof — that is how a wrong screenshot is fixed)
+
+Background:
+→ scan worker reads the receipt
+→ system records the extracted amount and transfer date, and a recommendation
+  (ok / not_ok) with the checks behind it
+
+Owner:
+→ opens the payment review queue
+→ opens a claim, sees the receipt and the recommendation
+→ Verify  → payment becomes verified, bill becomes paid, first bill activates the
+            tenancy
+→ Reject  → picks a reason, bill stays unpaid, tenant sees why and can re-submit
 ```
 
 ## 7. Automatic Monthly Billing

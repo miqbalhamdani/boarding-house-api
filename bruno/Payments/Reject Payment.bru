@@ -1,0 +1,54 @@
+meta {
+  name: Reject Payment
+  type: http
+  seq: 7
+}
+
+post {
+  url: {{base_url}}/owner/payments/{{pending_payment_id}}/reject
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{owner_access_token}}
+}
+
+body:json {
+  {
+    "reason": "incorrect_amount",
+    "review_notes": "The receipt shows a different figure than the bill"
+  }
+}
+
+tests {
+  test("rejects the payment and returns 200", function () {
+    expect(res.getStatus()).to.equal(200);
+    expect(res.getBody().message).to.equal("Payment rejected");
+  });
+}
+
+docs {
+  Declines a tenant's pending payment claim. No payment is completed and the bill
+  is left exactly as it was — still unpaid or overdue.
+
+  A rejected payment deliberately stops occupying the one-active-payment-per-bill
+  slot (uq_payment_per_bill_active covers only pending_review and verified), so the
+  tenant can immediately submit a corrected proof for the same bill. The rejected
+  row stays as an audit trail of what was claimed and why it was declined.
+
+  Request body:
+  - reason (required, max 80): suggested values payment_not_found,
+    incorrect_amount, incorrect_destination, unclear_proof, duplicate_proof,
+    wrong_billing_month, other
+  - review_notes (optional): free text the tenant can act on
+
+  Conflicts:
+  - 400 VALIDATION_ERROR: reason missing or longer than 80 chars
+  - 404 NOT_FOUND: payment does not exist or belongs to another owner (BR-001)
+  - 409 CONFLICT: the payment is not pending (already verified or rejected,
+    including losing a race to a concurrent review)
+
+  reviewer identity comes from the owner-user token, never the body.
+  Set pending_payment_id via "List Pending Payments". Requires owner access token.
+}

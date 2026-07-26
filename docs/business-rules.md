@@ -159,15 +159,29 @@ Owner can manually record a full payment if the tenant pays outside the gateway.
 
 Manual payment is only allowed when bill is not already paid.
 
+A tenant can also submit proof that they paid outside the gateway. That submission
+is a payment *claim*, not a payment: it changes nothing until the owner reviews it.
+Owner-recorded payments are trusted immediately; tenant-submitted proofs are not.
+
 ### BR-029 Payment Record Creation
 A payment record is created when:
-- owner records manual full payment, or
-- verified gateway webhook confirms successful full payment
+- owner records a manual full payment (created already verified), or
+- a tenant submits proof of payment (created pending review), or
+- a verified gateway webhook confirms a successful full payment
 
-### BR-030 One Successful Payment Per Bill
-Each bill can only have one successful payment.
+Only a **verified** payment marks the bill paid, activates a tenancy, or counts as
+collected revenue. A pending or rejected payment record does none of those things.
 
-Database should enforce one successful payment per bill with a unique constraint or application-level transaction lock.
+### BR-030 One Payment Per Bill
+Each bill can have at most one **verified** payment, and at most one **active**
+payment — where active means verified or pending review.
+
+A **rejected** payment does not count against that limit: a tenant whose proof was
+declined must be able to submit a corrected one for the same bill.
+
+The database enforces this with a partial unique index on `payments(bill_id)` over
+the active statuses, so the guarantee holds against concurrent submissions rather
+than depending on a check-then-insert.
 
 ## 7. Dashboard Rules
 

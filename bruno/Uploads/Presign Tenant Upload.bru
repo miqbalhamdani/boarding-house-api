@@ -1,0 +1,64 @@
+meta {
+  name: Presign Tenant Upload
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{base_url}}/tenant/uploads/presign
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{tenant_access_token}}
+}
+
+body:json {
+  {
+    "category": "payment-proof",
+    "content_type": "image/jpeg"
+  }
+}
+
+script:post-response {
+  if (res.getStatus() === 200) {
+    bru.setEnvVar("upload_object_key", res.getBody().data.object_key);
+    bru.setEnvVar("upload_url", res.getBody().data.upload_url);
+  }
+}
+
+tests {
+  test("returns a presigned POST policy", function () {
+    expect(res.getStatus()).to.equal(200);
+    expect(res.getBody().data.object_key).to.be.a("string");
+    expect(res.getBody().data.upload_url).to.be.a("string");
+    expect(res.getBody().data.fields).to.be.an("object");
+    expect(res.getBody().data.max_size_bytes).to.equal(5242880);
+  });
+  test("object key is scoped to the proof folder and the tenant prefix", function () {
+    expect(res.getBody().data.object_key).to.match(/^payment-proofs\/owners\/[^/]+\/tenants\/[^/]+\/[^/]+$/);
+  });
+}
+
+docs {
+  Tenant requests a presigned POST policy for uploading a payment-proof image
+  directly to the object store (MinIO). The backend never proxies file bytes.
+
+  Categories allowed for tenants: payment-proof, image.
+  Content types: image/jpeg | image/png | image/webp. Max 5MB, enforced by the
+  signed policy's content-length-range condition.
+
+  After this call, upload the file directly (Bruno cannot easily send dynamic
+  multipart fields — use curl):
+
+    curl -X POST "$upload_url" \
+      -F "bucket=..." -F "key=..." -F "Content-Type=image/jpeg" \
+      -F "policy=..." -F "x-amz-algorithm=..." -F "x-amz-credential=..." \
+      -F "x-amz-date=..." -F "x-amz-signature=..." \
+      -F "file=@proof.jpg"
+
+  (Send every entry from data.fields as a form field, file last.) Expect 204.
+  Then run "Manual Payment Proof / Submit Payment Proof" with
+  {{upload_object_key}}. Saves {{upload_object_key}} and {{upload_url}}.
+}

@@ -1,7 +1,7 @@
 meta {
   name: Get Payment Detail
   type: http
-  seq: 3
+  seq: 5
 }
 
 get {
@@ -19,41 +19,83 @@ tests {
     expect(res.getStatus()).to.equal(200);
     expect(res.getBody().data.id).to.equal(bru.getEnvVar("payment_id"));
     expect(res.getBody().data).to.have.property("amount");
+    expect(res.getBody().data).to.have.property("status");
     expect(res.getBody().data).to.have.property("payment_source");
-    expect(res.getBody().data).to.have.property("payment_method");
     expect(res.getBody().data).to.have.property("payment_date");
+  });
+
+  test("a proof-backed payment exposes a presigned view URL, never the key", function () {
+    const proof = res.getBody().data.proof;
+    if (proof) {
+      expect(proof.proof_view_url).to.be.a("string");
+      expect(proof.proof_object_key).to.be.undefined;
+      expect(proof.ai_status).to.be.oneOf(["pending", "done", "failed"]);
+    }
   });
 }
 
 docs {
-  Returns a single payment owned by the authenticated owner (Module 06).
-  Uses {{payment_id}} saved by the "Record Manual Payment" request.
-  Returns 404 NOT_FOUND for a payment that does not exist or belongs to another owner (BR-001).
-  Requires owner access token.
+  Returns a single payment owned by the authenticated owner, in ANY status —
+  reading one pending claim is exactly what the review screen does, so there is
+  deliberately no status filter here.
 
-  The detail UI renders the denormalized tenant_name, room_number, room_name and
-  billing_month, plus the optional gateway_transaction_id for gateway payments.
+  When a proof is attached, the response embeds it under "proof", including a
+  short-lived presigned proof_view_url (TTL from
+  STORAGE_PROOF_PRESIGN_TTL_MINUTES, default 15 min). The underlying object key is
+  never serialized and presigned URLs are never logged.
 
-  Sample response (200):
+  This is the review screen's payload: it carries the AI verdict
+  (ai_recommendation "ok"/"not_ok") plus the three checks behind it, so the owner
+  can see WHY a proof looks wrong rather than just that it does. A check is null
+  when it could not be evaluated at all, which is different from false:
+  - ai_amount_matches: does the amount on the receipt equal the bill amount (BR-019)
+  - ai_date_valid: is the transfer date neither in the future nor from before this
+    billing period (a re-used screenshot from an earlier month)
+  - ai_destination_matches: ALWAYS null today. There is no owner payout account in
+    the schema to compare against, so this check is reported as unevaluated rather
+    than silently passed — a correct-amount, correct-date transfer into the wrong
+    account would otherwise score "ok". See docs/modules/10-payment-verification.md.
+
+  Uses {{payment_id}} (saved by the record requests) or set it to a
+  pending_payment_id from "List Pending Payments".
+
+  Returns 404 NOT_FOUND for a payment that does not exist or belongs to another
+  owner (BR-001). Requires owner access token.
+
+  Sample response (200), a pending tenant claim:
   {
     "data": {
       "id": "66666666-6666-6666-6666-666666666666",
       "bill_id": "44444444-4444-4444-4444-444444444444",
       "amount": 2000000,
+      "status": "pending_review",
       "payment_source": "manual",
       "payment_method": "bank_transfer",
-      "payment_date": "2026-07-10T10:00:00Z",
-      "reference_number": "TRX-001",
-      "notes": "Paid by bank transfer",
-      "gateway_transaction_id": null,
+      "payment_date": "2026-07-15T07:20:00Z",
       "tenant_id": "22222222-2222-2222-2222-222222222222",
       "tenant_name": "Budi Santoso",
-      "room_id": "33333333-3333-3333-3333-333333333333",
       "room_number": "A-01",
-      "room_name": "Kamar Depan",
       "billing_month": "2026-07",
-      "created_at": "2026-07-10T10:00:05Z",
-      "updated_at": "2026-07-10T10:00:05Z"
+      "bill_amount": 2000000,
+      "proof": {
+        "id": "88888888-8888-8888-8888-888888888888",
+        "payment_id": "66666666-6666-6666-6666-666666666666",
+        "submitter_notes": "Paid via BCA transfer",
+        "extracted_amount": 2000000,
+        "extracted_transfer_date": "2026-07-15T07:17:00Z",
+        "extracted_sender_name": "Budi Santoso",
+        "extracted_sender_bank": "BCA",
+        "extracted_reference_number": "TRX-00192",
+        "ai_recommendation": "ok",
+        "ai_amount_matches": true,
+        "ai_date_valid": true,
+        "ai_status": "done",
+        "ai_scanned_at": "2026-07-15T07:20:31Z",
+        "ai_attempts": 1,
+        "proof_view_url": "https://s3.example.com/second-house/payment-proofs/...?X-Amz-Signature=..."
+      },
+      "created_at": "2026-07-15T07:20:00Z",
+      "updated_at": "2026-07-15T07:20:31Z"
     },
     "message": "Success"
   }

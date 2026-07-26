@@ -1,9 +1,13 @@
 vars {
   base_url: http://localhost:8080/api/v1
-  owner_email: owner@example.com
+  owner_email: owner1@example.com
   owner_password: password123
-  tenant_email: tenant@example.com
+  tenant_email: tenant1-1@example.com
   tenant_password: password123
+  # Object keys for the proof requests: run the Uploads presign requests, POST the
+  # file to the returned upload_url, then paste the object_key here.
+  owner_proof_object_key: payment-proofs/owners/<owner-id>/<uuid>.jpg
+  tenant_proof_object_key: payment-proofs/owners/<owner-id>/tenants/<tenant-id>/<uuid>.jpg
 }
 vars:secret [
   owner_access_token,

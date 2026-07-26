@@ -1,0 +1,56 @@
+meta {
+  name: List Pending Payments
+  type: http
+  seq: 4
+}
+
+get {
+  url: {{base_url}}/owner/payments?status=pending_review&page=1&limit=20
+  body: none
+  auth: bearer
+}
+
+params:query {
+  status: pending_review
+  page: 1
+  limit: 20
+  ~tenant_id: 22222222-2222-2222-2222-222222222222
+  ~month: 2026-07
+}
+
+auth:bearer {
+  token: {{owner_access_token}}
+}
+
+script:post-response {
+  if (res.getStatus() === 200 && res.getBody().data.payments.length > 0) {
+    bru.setEnvVar("pending_payment_id", res.getBody().data.payments[0].id);
+  }
+}
+
+tests {
+  test("returns the review queue", function () {
+    expect(res.getStatus()).to.equal(200);
+    expect(res.getBody().data.payments).to.be.an("array");
+  });
+
+  test("every row is awaiting review", function () {
+    res.getBody().data.payments.forEach(function (p) {
+      expect(p.status).to.equal("pending_review");
+    });
+  });
+}
+
+docs {
+  The owner's payment-proof review queue: the same list endpoint, opted in to
+  pending claims.
+
+  These are tenant-submitted claims. Each has a payments row but has changed
+  nothing — the bill is still unpaid/overdue and no tenancy has been activated.
+  Open one with "Get Payment Detail" to see the proof and the AI verdict, then
+  "Verify Payment" or "Reject Payment".
+
+  The count shown here also surfaces on the dashboard as pending_payment_reviews.
+
+  Saves the first row's id to pending_payment_id. Requires owner access token.
+}
