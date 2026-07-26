@@ -73,13 +73,60 @@ func TestDetectAndValidate_RejectsEmpty(t *testing.T) {
 	}
 }
 
-func TestProofObjectKey_Shape(t *testing.T) {
-	key := ProofObjectKey("owner-1", "sub-1", "jpg")
-	want := "owners/owner-1/payment-proofs/sub-1/proof.jpg"
+func TestOwnerUploadKey_Shape(t *testing.T) {
+	key := OwnerUploadKey(FolderRoomPhotos, "owner-1", "id-1", "jpg")
+	want := "room-photos/owners/owner-1/id-1.jpg"
 	if key != want {
 		t.Fatalf("got %q, want %q", key, want)
 	}
-	if !strings.HasSuffix(key, ".jpg") {
-		t.Fatalf("key should end with the extension: %q", key)
+}
+
+func TestTenantUploadKey_Shape(t *testing.T) {
+	key := TenantUploadKey(FolderPaymentProofs, "owner-1", "tenant-1", "id-1", "png")
+	want := "payment-proofs/owners/owner-1/tenants/tenant-1/id-1.png"
+	if key != want {
+		t.Fatalf("got %q, want %q", key, want)
+	}
+	if !strings.HasPrefix(key, "payment-proofs/owners/owner-1/tenants/tenant-1/") {
+		t.Fatalf("key must carry the token-derived owner/tenant prefix: %q", key)
+	}
+}
+
+// Each category owns a distinct top-level folder, so a room photo can never
+// land in the payment-proofs tree of the shared bucket.
+func TestUploadKeys_FoldersDoNotOverlap(t *testing.T) {
+	proof := TenantUploadKey(FolderPaymentProofs, "owner-1", "tenant-1", "id-1", "jpg")
+	photo := OwnerUploadKey(FolderRoomPhotos, "owner-1", "id-1", "jpg")
+	image := OwnerUploadKey(FolderImages, "owner-1", "id-1", "jpg")
+
+	for _, key := range []string{photo, image} {
+		if strings.HasPrefix(key, FolderPaymentProofs+"/") {
+			t.Fatalf("non-proof key %q must not sit under %s/", key, FolderPaymentProofs)
+		}
+	}
+	if !strings.HasPrefix(proof, FolderPaymentProofs+"/") {
+		t.Fatalf("proof key %q must sit under %s/", proof, FolderPaymentProofs)
+	}
+}
+
+func TestExtensionForContentType_AllowList(t *testing.T) {
+	cases := map[string]string{
+		"image/jpeg": "jpg",
+		"image/png":  "png",
+		"image/webp": "webp",
+	}
+	for ct, wantExt := range cases {
+		ext, ok := ExtensionForContentType(ct)
+		if !ok || ext != wantExt {
+			t.Fatalf("ExtensionForContentType(%q) = %q,%v; want %q,true", ct, ext, ok, wantExt)
+		}
+	}
+	for _, ct := range []string{"image/svg+xml", "application/octet-stream", "text/html", ""} {
+		if _, ok := ExtensionForContentType(ct); ok {
+			t.Fatalf("ExtensionForContentType(%q) should be rejected", ct)
+		}
+		if AllowedContentType(ct) {
+			t.Fatalf("AllowedContentType(%q) should be false", ct)
+		}
 	}
 }

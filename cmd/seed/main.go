@@ -134,7 +134,7 @@ type stats struct {
 // clean removes all previously seeded rows so re-runs start fresh. Child-to-parent
 // order with CASCADE keeps FKs happy; RESTART IDENTITY is harmless (all PKs are UUIDs).
 func clean(ctx context.Context, tx pgx.Tx) error {
-	const q = `TRUNCATE payments, payment_gateway_transactions, bills,
+	const q = `TRUNCATE payment_proofs, payments, payment_gateway_transactions, bills,
 		room_assignments, rooms, tenants, owner_users, owners
 		RESTART IDENTITY CASCADE`
 	if _, err := tx.Exec(ctx, q); err != nil {
@@ -315,10 +315,12 @@ func seedBill(ctx context.Context, tx pgx.Tx, b billContext, st *stats) error {
 	}
 
 	if _, err := tx.Exec(ctx,
+		// status is set explicitly even though the column defaults to 'verified':
+		// the seeder is the reference example new code copies from.
 		`INSERT INTO payments
 		 (owner_id, bill_id, tenant_id, room_id, amount, payment_date,
-		  payment_method, payment_source, gateway_transaction_id, reference_number)
-		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+		  payment_method, payment_source, gateway_transaction_id, reference_number, status)
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'verified')`,
 		b.ownerID, billID, b.tenantID, b.roomID, b.amount, *paidAt,
 		pick(paymentMethods), source, gatewayTxID, "PAY-"+billNumber,
 	); err != nil {

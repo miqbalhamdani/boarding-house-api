@@ -71,12 +71,13 @@ func (r *tenantPortalRepository) ListBills(ctx context.Context, tenantID, ownerI
 
 	const q = `
 		SELECT ` + billColumns + `,
+			` + billJoinColumns + `,
 			COUNT(*) OVER() AS total_count
-		FROM bills
-		WHERE tenant_id = $1 AND owner_id = $2
-			AND deleted_at IS NULL
-			AND ($3 = '' OR status = $3)
-		ORDER BY billing_month DESC, created_at DESC
+		` + billJoins + `
+		WHERE b.tenant_id = $1 AND b.owner_id = $2
+			AND b.deleted_at IS NULL
+			AND ($3 = '' OR b.status = $3)
+		ORDER BY b.billing_month DESC, b.created_at DESC
 		LIMIT $4 OFFSET $5`
 
 	rows, err := r.pool.Query(ctx, q, tenantID, ownerID, f.Status, f.Limit, offset)
@@ -94,6 +95,7 @@ func (r *tenantPortalRepository) ListBills(ctx context.Context, tenantID, ownerI
 			&b.BillNumber, &b.BillType, &b.BillingMonth, &b.BillingPeriodStart,
 			&b.BillingPeriodEnd, &b.Amount, &b.DueDate, &b.Status, &b.PaidAt,
 			&b.CreatedAt, &b.UpdatedAt,
+			&b.TenantName, &b.RoomNumber, &b.RoomName,
 			&total,
 		); err != nil {
 			return nil, fmt.Errorf("scan tenant bill: %w", err)
@@ -114,9 +116,10 @@ func (r *tenantPortalRepository) ListBills(ctx context.Context, tenantID, ownerI
 
 func (r *tenantPortalRepository) GetBill(ctx context.Context, billID, tenantID, ownerID string) (*model.Bill, error) {
 	const q = `
-		SELECT ` + billColumns + `
-		FROM bills
-		WHERE id = $1 AND tenant_id = $2 AND owner_id = $3 AND deleted_at IS NULL`
+		SELECT ` + billColumns + `,
+			` + billJoinColumns + `
+		` + billJoins + `
+		WHERE b.id = $1 AND b.tenant_id = $2 AND b.owner_id = $3 AND b.deleted_at IS NULL`
 
 	b, err := scanBill(r.pool.QueryRow(ctx, q, billID, tenantID, ownerID))
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -140,12 +143,13 @@ func (r *tenantPortalRepository) ListPayments(ctx context.Context, tenantID, own
 	const q = `
 		SELECT ` + paymentColumns + `,
 			COUNT(*) OVER() AS total_count
-		FROM payments
-		WHERE tenant_id = $1 AND owner_id = $2
-		ORDER BY payment_date DESC
-		LIMIT $3 OFFSET $4`
+		FROM payments p
+		WHERE p.tenant_id = $1 AND p.owner_id = $2
+			AND ($3 = '' OR p.status = $3)
+		ORDER BY p.payment_date DESC
+		LIMIT $4 OFFSET $5`
 
-	rows, err := r.pool.Query(ctx, q, tenantID, ownerID, f.Limit, offset)
+	rows, err := r.pool.Query(ctx, q, tenantID, ownerID, f.Status, f.Limit, offset)
 	if err != nil {
 		return nil, fmt.Errorf("list tenant payments: %w", err)
 	}
@@ -155,12 +159,7 @@ func (r *tenantPortalRepository) ListPayments(ctx context.Context, tenantID, own
 	var total int
 	for rows.Next() {
 		var p model.Payment
-		if err := rows.Scan(
-			&p.ID, &p.OwnerID, &p.BillID, &p.TenantID, &p.RoomID, &p.Amount,
-			&p.PaymentDate, &p.PaymentMethod, &p.PaymentSource, &p.GatewayTransactionID,
-			&p.ReferenceNumber, &p.Notes, &p.CreatedAt, &p.UpdatedAt,
-			&total,
-		); err != nil {
+		if err := rows.Scan(append(paymentScanTargets(&p), &total)...); err != nil {
 			return nil, fmt.Errorf("scan tenant payment: %w", err)
 		}
 		payments = append(payments, &p)

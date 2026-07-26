@@ -32,9 +32,14 @@ func NewDashboardRepository(pool *pgxpool.Pool) DashboardRepository {
 //
 // Current-state counts (rooms, tenants, outstanding bills) are not month-bound.
 // paid_bills_this_month and collected_amount_this_month are sourced from the
-// payments table — the canonical record of successful full payments — bounded
-// by payment_date within the requested month. Gateway-pending bills have no
-// payment row, so they are naturally excluded from collected amounts.
+// payments table, restricted to status = 'verified' — the only status that means
+// money received — and bounded by payment_date within the requested month. A
+// tenant's pending_review claim has a payments row but is not income, so the
+// status predicate here is what keeps unverified claims out of revenue.
+//
+// pending_payment_reviews is the owner's review-queue depth and is deliberately
+// not month-bound: a claim awaiting review needs attention regardless of when it
+// was submitted.
 func (r *dashboardRepository) Summary(ctx context.Context, ownerID string, monthStart, monthEnd time.Time) (*model.DashboardSummary, error) {
 	const q = `
 		SELECT
@@ -53,9 +58,13 @@ func (r *dashboardRepository) Summary(ctx context.Context, ownerID string, month
 			(SELECT COUNT(*) FROM bills
 				WHERE owner_id = $1 AND deleted_at IS NULL AND status = 'gateway_pending') AS gateway_pending_bills,
 			(SELECT COUNT(*) FROM payments
-				WHERE owner_id = $1 AND payment_date >= $2 AND payment_date < $3) AS paid_bills_this_month,
+				WHERE owner_id = $1 AND status = 'verified'
+					AND payment_date >= $2 AND payment_date < $3) AS paid_bills_this_month,
 			(SELECT COALESCE(SUM(amount), 0) FROM payments
-				WHERE owner_id = $1 AND payment_date >= $2 AND payment_date < $3) AS collected_amount_this_month`
+				WHERE owner_id = $1 AND status = 'verified'
+					AND payment_date >= $2 AND payment_date < $3) AS collected_amount_this_month,
+			(SELECT COUNT(*) FROM payments
+				WHERE owner_id = $1 AND status = 'pending_review') AS pending_payment_reviews`
 
 	var s model.DashboardSummary
 	err := r.pool.QueryRow(ctx, q, ownerID, monthStart, monthEnd).Scan(
@@ -68,6 +77,7 @@ func (r *dashboardRepository) Summary(ctx context.Context, ownerID string, month
 		&s.GatewayPendingBills,
 		&s.PaidBillsThisMonth,
 		&s.CollectedAmountThisMonth,
+		&s.PendingPaymentReviews,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("dashboard summary: %w", err)

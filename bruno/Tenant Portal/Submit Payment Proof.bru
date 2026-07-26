@@ -1,0 +1,95 @@
+meta {
+  name: Submit Payment Proof
+  type: http
+  seq: 7
+}
+
+post {
+  url: {{base_url}}/tenant/bills/{{tenant_first_bill_id}}/payment-proofs
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{tenant_access_token}}
+}
+
+body:json {
+  {
+    "proof_object_key": "{{tenant_proof_object_key}}",
+    "payment_method": "bank_transfer",
+    "notes": "Transferred from BCA this morning"
+  }
+}
+
+script:post-response {
+  if (res.getStatus() === 201) {
+    bru.setEnvVar("tenant_payment_id", res.getBody().data.id);
+  }
+}
+
+tests {
+  test("submits the claim and returns 201", function () {
+    expect(res.getStatus()).to.equal(201);
+    expect(res.getBody().message).to.equal("Payment proof submitted for review");
+  });
+
+  test("the claim awaits review and confirms nothing", function () {
+    expect(res.getBody().data.status).to.equal("pending_review");
+    expect(res.getBody().data.reviewed_by).to.be.undefined;
+  });
+
+  test("the amount comes from the bill, not from the tenant", function () {
+    expect(res.getBody().data.amount).to.be.a("number");
+  });
+
+  test("the proof is queued for the AI scan", function () {
+    expect(res.getBody().data.proof.ai_status).to.equal("pending");
+  });
+}
+
+docs {
+  Submits proof that the tenant paid a bill outside the app.
+
+  A screenshot is a payment CLAIM, never a confirmation. This creates a payments
+  row with status "pending_review" and changes nothing else: the bill stays
+  unpaid/overdue, no tenancy is activated, and nothing counts as collected revenue
+  until the owner verifies it.
+
+  The tenant declares almost nothing. Amount and transfer date are read off the
+  receipt by the async AI scan rather than typed in — that way the verdict compares
+  a machine reading against the authoritative bill amount, instead of comparing two
+  numbers the tenant supplied. The bill amount is the only legal amount anyway,
+  since partial payment is not allowed (BR-019).
+
+  Three-step upload flow:
+  1. POST /tenant/uploads/presign  -> object_key + upload_url + fields
+  2. POST the file directly to upload_url with those fields (the API never proxies
+     file bytes)
+  3. this request, with the object_key from step 1
+
+  Request body:
+  - proof_object_key (required): must be a tenant-presigned payment-proof key,
+    payment-proofs/owners/{owner_id}/tenants/{tenant_id}/{uuid}.{jpg|png|webp},
+    derived from your own token. Another tenant's prefix, another owner's prefix, a
+    traversal, an extra path segment, or a disallowed extension all return 400 —
+    the key prefix IS the isolation guarantee.
+  - payment_method (optional hint): defaults to "other"; the scan may read the real
+    method off the receipt onto the proof
+  - notes (optional)
+
+  RE-SUBMITTING replaces the proof on the existing pending claim rather than
+  creating a second one, and resets the AI verdict so the new file is re-scanned.
+  That is how a tenant fixes a wrong screenshot — there is no cancel endpoint. Once
+  the owner has rejected a claim, submitting again creates a fresh claim.
+
+  Validation / conflicts:
+  - 400 VALIDATION_ERROR: invalid proof_object_key, unsupported payment_method, or
+    the object does not exist in the store, is empty, exceeds 5 MB, or is not an
+    allowed image type
+  - 404 NOT_FOUND: the bill does not exist or belongs to another tenant (BR-002)
+  - 409 CONFLICT: the bill is already paid or cancelled
+
+  tenant_id and owner_id come from the tenant token, never the body.
+  Saves tenant_payment_id. Requires a tenant access token.
+}

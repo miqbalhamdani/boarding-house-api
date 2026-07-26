@@ -33,8 +33,14 @@
 ## Payment Rules
 - Manual payment amount must equal bill amount.
 - Payment gateway transaction amount must equal bill amount.
-- A bill can only have one successful payment.
+- A bill can only have one verified payment, and only one active (verified or
+  pending-review) payment. A rejected payment must not block a corrected retry.
+- Only `status = 'verified'` counts as money received. Every query that totals,
+  counts, or lists payments as revenue must filter on it; a list endpoint that
+  takes no status must default to verified, never to "all".
+- A tenant-submitted payment proof must never mark a bill paid on its own.
 - Payment creation and bill update must happen in one database transaction.
+- An uploaded proof and its payment must be written in the same transaction.
 - Do not mark gateway payment as paid from frontend redirect alone.
 - Only verified webhook or verified server-side gateway status should mark payment as paid.
 
@@ -69,6 +75,10 @@ Required tests:
 - tenant cannot access another tenant's bill
 - duplicate monthly bill generation does not create duplicates
 - partial manual payment is rejected
+- a tenant-submitted payment proof does not mark the bill paid or activate a tenancy
+- a pending payment is excluded from the default payment list and from dashboard revenue
+- a rejected payment does not block a corrected re-submission for the same bill
+- a proof object key outside the caller's own token-derived prefix is rejected
 - gateway webhook duplicate does not duplicate payment
 - invalid gateway signature is rejected
 - bill becomes paid after successful gateway webhook

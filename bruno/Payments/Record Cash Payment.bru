@@ -1,0 +1,84 @@
+meta {
+  name: Record Cash Payment
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{base_url}}/owner/bills/{{first_bill_id}}/payments
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{owner_access_token}}
+}
+
+body:json {
+  {
+    "amount": 2000000,
+    "payment_date": "2026-07-10T10:00:00Z",
+    "payment_method": "cash",
+    "reference_number": "TRX-001",
+    "notes": "Paid in person"
+  }
+}
+
+script:post-response {
+  if (res.getStatus() === 201) {
+    bru.setEnvVar("payment_id", res.getBody().data.id);
+  }
+}
+
+tests {
+  test("records the payment and returns 201", function () {
+    expect(res.getStatus()).to.equal(201);
+    expect(res.getBody().data.id).to.be.a("string");
+    expect(res.getBody().data.payment_source).to.equal("manual");
+    expect(res.getBody().data.amount).to.equal(2000000);
+  });
+
+  test("an owner-recorded payment is verified immediately", function () {
+    expect(res.getBody().data.status).to.equal("verified");
+  });
+
+  test("the recording owner is stamped as the reviewer", function () {
+    expect(res.getBody().data.reviewed_by).to.be.a("string");
+  });
+
+  test("no proof is attached to a cash payment", function () {
+    expect(res.getBody().data.proof).to.be.undefined;
+  });
+}
+
+docs {
+  Records a payment the owner collected outside the app — the cash case, with no
+  receipt to attach.
+
+  The owner is the authority on their own books, so the payment is created
+  `verified` and everything follows in one DB transaction (coding-rules):
+  - a payments row with payment_source "manual" and status "verified" (BR-029)
+  - the bill flips to "paid" with paid_at stamped
+  - if this is the first payment for a pending_payment assignment, the tenant,
+    assignment, and room are activated (BR-006, BR-008)
+
+  bill_id comes from the path; owner_id is derived from the owner token and is
+  never accepted from the body.
+
+  Request body:
+  - amount (int, required): must equal the bill amount exactly (BR-019)
+  - payment_method (required): cash | bank_transfer | e_wallet | virtual_account | credit_card | qris | other
+  - payment_date (RFC3339, optional): defaults to the server's current time
+  - proof_object_key (optional): see "Record Payment With Proof"
+  - reference_number, notes (optional)
+
+  Validation / conflicts:
+  - 400 VALIDATION_ERROR: missing/invalid fields, unsupported payment_method,
+    malformed payment_date, or amount != bill amount
+  - 404 NOT_FOUND: bill does not exist or belongs to another owner (BR-001)
+  - 409 CONFLICT: bill already paid or cancelled, an active payment already
+    exists (BR-030), or a tenant proof for this bill is awaiting review — in the
+    last case verify or reject that claim instead of recording over it
+
+  Saves payment_id to the environment. Requires owner access token.
+}

@@ -1,0 +1,70 @@
+meta {
+  name: Record Payment With Proof
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{base_url}}/owner/bills/{{first_bill_id}}/payments
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{owner_access_token}}
+}
+
+body:json {
+  {
+    "amount": 2000000,
+    "payment_method": "bank_transfer",
+    "reference_number": "TRX-002",
+    "notes": "Receipt sent over WhatsApp",
+    "proof_object_key": "{{owner_proof_object_key}}"
+  }
+}
+
+script:post-response {
+  if (res.getStatus() === 201) {
+    bru.setEnvVar("payment_id", res.getBody().data.id);
+  }
+}
+
+tests {
+  test("records the payment and returns 201", function () {
+    expect(res.getStatus()).to.equal(201);
+    expect(res.getBody().data.status).to.equal("verified");
+  });
+
+  test("the proof is attached and queued for AI scanning", function () {
+    expect(res.getBody().data.proof.id).to.be.a("string");
+    expect(res.getBody().data.proof.ai_status).to.equal("pending");
+  });
+
+  test("the object key is never serialized", function () {
+    expect(res.getBody().data.proof.proof_object_key).to.be.undefined;
+  });
+}
+
+docs {
+  Same endpoint as "Record Cash Payment", with a receipt attached — for a
+  transfer receipt that reached the owner out of band (WhatsApp, in person).
+
+  Attaching a proof does NOT downgrade the payment to pending_review: the owner
+  is the authority, so the payment is still verified immediately and the bill is
+  marked paid. The proof is stored for the record and queued for the async AI
+  scan, which fills in the extracted fields and a recommendation afterwards.
+
+  Run "Presign Owner Upload" first, POST the file to the returned upload_url, and
+  set owner_proof_object_key to the object_key it produced.
+
+  The key must be an owner-presigned payment-proof key —
+  payment-proofs/owners/{owner_id}/{uuid}.{jpg|png|webp} — derived from your own
+  token. A tenant-scoped key, another owner's key, a traversal, an extra path
+  segment, or a disallowed extension all return 400.
+
+  Validation / conflicts (in addition to the cash path's):
+  - 400 VALIDATION_ERROR: invalid proof_object_key, or the object does not exist
+    in the store, is empty, exceeds 5 MB, or is not an allowed image type
+  Requires owner access token.
+}

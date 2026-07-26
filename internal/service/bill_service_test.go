@@ -23,6 +23,8 @@ type stubBillRepo struct {
 	listOwner  string // records the owner_id List was called with (isolation check)
 	getResult  *model.Bill
 	getErr     error
+	getID      string // records the bill_id/owner_id GetByID was called with
+	getOwner   string
 
 	inserted  []model.Bill
 	seenKeys  map[string]bool // room_assignment_id|billing_month already billed
@@ -39,7 +41,8 @@ func (s *stubBillRepo) List(_ context.Context, ownerID string, _ model.ListBills
 	return s.listResult, nil
 }
 
-func (s *stubBillRepo) GetByID(_ context.Context, _, _ string) (*model.Bill, error) {
+func (s *stubBillRepo) GetByID(_ context.Context, id, ownerID string) (*model.Bill, error) {
+	s.getID, s.getOwner = id, ownerID
 	return s.getResult, s.getErr
 }
 

@@ -27,15 +27,31 @@ type Config struct {
 	PaymentGatewayReturnURL        string `mapstructure:"PAYMENT_GATEWAY_RETURN_URL"`
 	PaymentGatewayCheckoutTTLHours int    `mapstructure:"PAYMENT_GATEWAY_CHECKOUT_TTL_HOURS"`
 
-	// Object storage for payment-proof files (Module 10). Local dev is served by
-	// the MinIO service in docker-compose; production MUST override these with
-	// real, private credentials.
+	// Object storage (Module 10). STORAGE_BUCKET is one shared, private
+	// application bucket; each upload category lives in its own top-level folder
+	// inside it (payment-proofs/, room-photos/, images/ — see internal/storage).
 	StorageEndpoint               string `mapstructure:"STORAGE_ENDPOINT"`
 	StorageAccessKey              string `mapstructure:"STORAGE_ACCESS_KEY"`
 	StorageSecretKey              string `mapstructure:"STORAGE_SECRET_KEY"`
 	StorageBucket                 string `mapstructure:"STORAGE_BUCKET"`
 	StorageUseSSL                 bool   `mapstructure:"STORAGE_USE_SSL"`
 	StorageProofPresignTTLMinutes int    `mapstructure:"STORAGE_PROOF_PRESIGN_TTL_MINUTES"`
+
+	// Browser-facing object-storage endpoint. Presigned URLs are signed against
+	// this host so frontends can reach the store directly (the docker-internal
+	// STORAGE_ENDPOINT, e.g. minio:9000, is unreachable from a browser). When
+	// left empty it falls back to STORAGE_ENDPOINT and STORAGE_USE_SSL.
+	StoragePublicEndpoint          string `mapstructure:"STORAGE_PUBLIC_ENDPOINT"`
+	StoragePublicUseSSL            bool   `mapstructure:"STORAGE_PUBLIC_USE_SSL"`
+	StorageUploadPresignTTLMinutes int    `mapstructure:"STORAGE_UPLOAD_PRESIGN_TTL_MINUTES"`
+
+	// Payment-proof AI scanning. PROOF_SCANNER selects the implementation;
+	// "noop" (the default) extracts nothing and marks every proof for manual
+	// review, so the feature is inert until a real scanner is configured.
+	ProofScanner            string `mapstructure:"PROOF_SCANNER"`
+	ProofScanIntervalSecond int    `mapstructure:"PROOF_SCAN_INTERVAL_SECONDS"`
+	ProofScanBatch          int    `mapstructure:"PROOF_SCAN_BATCH"`
+	ProofScanMaxAttempts    int    `mapstructure:"PROOF_SCAN_MAX_ATTEMPTS"`
 }
 
 // Load reads configuration from the environment, falling back to a local
@@ -55,9 +71,20 @@ func Load() (*Config, error) {
 	v.SetDefault("STORAGE_ENDPOINT", "localhost:9000")
 	v.SetDefault("STORAGE_ACCESS_KEY", "minioadmin")
 	v.SetDefault("STORAGE_SECRET_KEY", "minioadmin")
-	v.SetDefault("STORAGE_BUCKET", "payment-proofs")
+	v.SetDefault("STORAGE_BUCKET", "second-house")
 	v.SetDefault("STORAGE_USE_SSL", false)
 	v.SetDefault("STORAGE_PROOF_PRESIGN_TTL_MINUTES", 15)
+	// Empty on purpose: an unset public endpoint falls back to STORAGE_ENDPOINT
+	// (and its SSL setting) inside NewMinioStore. A hardcoded default such as
+	// localhost:9000 would silently sign every presigned URL against localhost
+	// when only STORAGE_ENDPOINT is configured.
+	v.SetDefault("STORAGE_PUBLIC_ENDPOINT", "")
+	v.SetDefault("STORAGE_PUBLIC_USE_SSL", false)
+	v.SetDefault("STORAGE_UPLOAD_PRESIGN_TTL_MINUTES", 15)
+	v.SetDefault("PROOF_SCANNER", "noop")
+	v.SetDefault("PROOF_SCAN_INTERVAL_SECONDS", 30)
+	v.SetDefault("PROOF_SCAN_BATCH", 5)
+	v.SetDefault("PROOF_SCAN_MAX_ATTEMPTS", 3)
 
 	v.SetConfigName(".env")
 	v.SetConfigType("env")

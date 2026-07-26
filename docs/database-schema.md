@@ -17,6 +17,7 @@ rooms
 room_assignments
 bills
 payments
+payment_proofs
 payment_gateway_transactions
 payment_gateway_webhook_events
 ```
@@ -204,7 +205,12 @@ cancelled
 ```
 
 ## payments
-Stores successful full payments.
+Stores payments against bills, across their whole lifecycle. A payments row is
+created the moment a payment is *claimed*; `status` decides whether it counts.
+
+Only `status = 'verified'` means money received: it is the only status that marks
+a bill paid, activates a tenancy, or contributes to revenue. Every read that
+totals or lists money must filter on it.
 
 ```sql
 CREATE TABLE payments (
@@ -220,15 +226,47 @@ CREATE TABLE payments (
   gateway_transaction_id UUID REFERENCES payment_gateway_transactions(id),
   reference_number VARCHAR(150),
   notes TEXT,
+  status VARCHAR(20) NOT NULL DEFAULT 'verified'
+    CHECK (status IN ('pending_review', 'verified', 'rejected')),
+  review_reason VARCHAR(80),
+  review_notes TEXT,
+  reviewed_by UUID REFERENCES owner_users(id),
+  reviewed_at TIMESTAMP,
   created_at TIMESTAMP NOT NULL,
-  updated_at TIMESTAMP NOT NULL,
-  UNIQUE(bill_id)
+  updated_at TIMESTAMP NOT NULL
 );
 
 CREATE INDEX idx_payments_owner_id ON payments(owner_id);
 CREATE INDEX idx_payments_tenant_id ON payments(tenant_id);
 CREATE INDEX idx_payments_payment_date ON payments(payment_date);
+CREATE INDEX idx_payments_status ON payments(status);
+
+-- BR-030 restated: at most ONE *active* payment per bill. A rejected payment
+-- deliberately falls outside the index so a tenant can submit a corrected proof
+-- for the same bill.
+CREATE UNIQUE INDEX uq_payment_per_bill_active
+  ON payments (bill_id)
+  WHERE status IN ('pending_review', 'verified');
 ```
+
+Allowed `status`:
+
+```text
+pending_review   a claim awaiting owner review; changes nothing
+verified         money received; the bill is paid
+rejected         claim declined; the bill is untouched and a retry is allowed
+```
+
+There is no `cancelled` status. A tenant who uploaded the wrong receipt fixes it
+by submitting again, which replaces the proof on their existing pending claim.
+
+Who creates which status:
+
+| Created by | Status | Effect |
+| --- | --- | --- |
+| Owner, `POST /owner/bills/{bill_id}/payments` | `verified` | bill paid + first-payment activation, immediately |
+| Tenant, `POST /tenant/bills/{bill_id}/payment-proofs` | `pending_review` | nothing until the owner verifies |
+| Gateway webhook (not yet implemented) | `verified` | must be set explicitly; only a signature-verified webhook may mark a bill paid (BR-023) |
 
 Allowed `payment_source`:
 
@@ -248,6 +286,85 @@ credit_card
 qris
 other
 ```
+
+Suggested `review_reason` values (owner rejection):
+
+```text
+payment_not_found
+incorrect_amount
+incorrect_destination
+unclear_proof
+duplicate_proof
+wrong_billing_month
+other
+```
+
+## payment_proofs
+Stores the transfer receipt attached to a payment, plus what an AI scan read out
+of it. A proof is a child of a payment: `payment_id` is its only foreign key, and
+owner/tenant/bill scoping is inherited by joining `payments` rather than
+duplicated here.
+
+Every extracted column is nullable because scanning is asynchronous — the row
+exists with everything NULL until a worker picks it up.
+
+```sql
+CREATE TABLE payment_proofs (
+  id UUID PRIMARY KEY,
+  payment_id UUID NOT NULL REFERENCES payments(id) ON DELETE CASCADE,
+
+  -- The object-store KEY, never a public URL. NOT NULL: the row is written in the
+  -- same transaction as its payment, so a proofless proof cannot exist.
+  proof_object_key VARCHAR(255) NOT NULL,
+  submitter_notes TEXT,
+
+  -- AI-extracted receipt fields. A successful scan must produce extracted_amount
+  -- and extracted_transfer_date; the rest are best-effort, since real receipts
+  -- often omit a sender bank or reference number. Enforced by the scanner, not by
+  -- a column constraint, because a failed scan still needs its row.
+  extracted_amount INTEGER,
+  extracted_transfer_date TIMESTAMP,
+  extracted_payment_method VARCHAR(50),
+  extracted_sender_name VARCHAR(150),
+  extracted_sender_bank VARCHAR(150),
+  extracted_destination_account VARCHAR(150),
+  extracted_reference_number VARCHAR(150),
+
+  -- Verdict: the headline recommendation plus the checks behind it, so the review
+  -- UI can explain itself. NULL means "could not be evaluated", which is distinct
+  -- from false ("evaluated and failed").
+  ai_recommendation VARCHAR(20)
+    CHECK (ai_recommendation IS NULL OR ai_recommendation IN ('ok', 'not_ok')),
+  ai_amount_matches BOOLEAN,
+  ai_date_valid BOOLEAN,
+  ai_destination_matches BOOLEAN,
+  ai_notes TEXT,
+
+  ai_status VARCHAR(20) NOT NULL DEFAULT 'pending'
+    CHECK (ai_status IN ('pending', 'done', 'failed')),
+  ai_scanned_at TIMESTAMP,
+  ai_attempts SMALLINT NOT NULL DEFAULT 0,
+
+  created_at TIMESTAMP NOT NULL,
+  updated_at TIMESTAMP NOT NULL
+);
+
+-- One proof per payment: a re-submission replaces this row rather than adding one.
+CREATE UNIQUE INDEX uq_payment_proof_per_payment ON payment_proofs (payment_id);
+
+-- The scan worker's claim query; partial, so it covers only the queue.
+CREATE INDEX idx_payment_proofs_scan_queue
+  ON payment_proofs (created_at) WHERE ai_status = 'pending';
+```
+
+`ai_destination_matches` is always NULL today: there is no owner payout account
+anywhere in this schema to compare a receipt's destination against, so the check
+is reported as unevaluated rather than silently passed. Populating it requires an
+owner-bank-account table first.
+
+Note the naming fix relative to the retired `manual_payment_submissions` table:
+the column is `proof_object_key`, and it holds an object key — the old `proof_url`
+name described a URL it never contained.
 
 ## payment_gateway_transactions
 Stores checkout/payment attempts created through the gateway.
@@ -320,7 +437,8 @@ owner has many tenants
 room has many room_assignments
 tenant has many room_assignments
 room_assignment has many bills
-bill has one successful payment
+bill has at most one active payment (pending_review or verified), plus any number of rejected ones
+payment has at most one payment_proof
 bill has many gateway transaction attempts
 gateway transaction may create one payment
 webhook events are stored for audit and idempotency

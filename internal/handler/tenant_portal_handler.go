@@ -138,8 +138,9 @@ func (h *TenantPortalHandler) ListPayments(c *gin.Context) {
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
 
 	filter := model.TenantListPaymentsFilter{
-		Page:  page,
-		Limit: limit,
+		Status: c.Query("status"),
+		Page:   page,
+		Limit:  limit,
 	}
 
 	result, err := h.svc.ListPayments(c.Request.Context(), tenantID, ownerID, filter)

@@ -1,0 +1,62 @@
+meta {
+  name: Verify Payment
+  type: http
+  seq: 6
+}
+
+post {
+  url: {{base_url}}/owner/payments/{{pending_payment_id}}/verify
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{owner_access_token}}
+}
+
+body:json {
+  {
+    "review_notes": "Matches my bank statement"
+  }
+}
+
+tests {
+  test("verifies the payment and returns 200", function () {
+    expect(res.getStatus()).to.equal(200);
+    expect(res.getBody().data.status).to.equal("verified");
+  });
+
+  test("the reviewer is stamped", function () {
+    expect(res.getBody().data.reviewed_by).to.be.a("string");
+    expect(res.getBody().data.reviewed_at).to.be.a("string");
+  });
+}
+
+docs {
+  Accepts a tenant's pending payment claim. This is the only thing that turns a
+  proof into money received.
+
+  In one DB transaction (coding-rules):
+  - the payment flips to "verified" with reviewed_by / reviewed_at / review_notes
+  - the bill flips to "paid" with paid_at stamped (BR-029)
+  - a first payment on a pending_payment assignment activates the tenant,
+    assignment, and room (BR-006, BR-008)
+
+  If the AI read a transfer date off the receipt, that date becomes the payment's
+  payment_date: the money moved when the receipt says it did, not when the owner
+  got around to clicking verify. Otherwise the submission time is kept.
+
+  Request body:
+  - review_notes (optional)
+
+  Conflicts:
+  - 400 VALIDATION_ERROR: the bill amount changed since the claim was made, so it
+    no longer matches the claimed amount (BR-019)
+  - 404 NOT_FOUND: payment does not exist or belongs to another owner (BR-001)
+  - 409 CONFLICT: the payment is not pending (already verified or rejected,
+    including losing a race to a concurrent review), or the bill is already paid
+    or cancelled
+
+  reviewer identity comes from the owner-user token, never the body.
+  Set pending_payment_id via "List Pending Payments". Requires owner access token.
+}
