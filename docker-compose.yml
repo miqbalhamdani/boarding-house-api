@@ -15,10 +15,28 @@ services:
       timeout: 5s
       retries: 5
 
+  ocr:
+    build: ./ocr-service
+    # No ports mapping needed by the API (it reaches the service as ocr:8000);
+    # uncomment for local curl debugging.
+    # ports:
+    #   - "8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz')"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      # The OCR model loads during startup; give slow machines room.
+      start_period: 60s
+
   api:
     build: .
     depends_on:
       db:
+        condition: service_healthy
+      # A proof scanned while OCR is still booting would burn one of its
+      # limited attempts, so hold the API until the sidecar is actually ready.
+      ocr:
         condition: service_healthy
     environment:
       ENV: development
@@ -34,6 +52,9 @@ services:
       STORAGE_PUBLIC_ENDPOINT: s3.storage.jadigampang.com
       STORAGE_PUBLIC_USE_SSL: "true"
       STORAGE_UPLOAD_PRESIGN_TTL_MINUTES: "15"
+      # Payment-proof scanning via the PaddleOCR sidecar.
+      PROOF_SCANNER: paddle
+      PADDLE_OCR_URL: http://ocr:8000
     ports:
       - "8080:8080"
 
