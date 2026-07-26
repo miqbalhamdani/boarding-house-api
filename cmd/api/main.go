@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -14,10 +15,12 @@ import (
 	"github.com/iqbal-hamdani/go-backend/internal/database"
 	"github.com/iqbal-hamdani/go-backend/internal/gateway"
 	"github.com/iqbal-hamdani/go-backend/internal/handler"
+	"github.com/iqbal-hamdani/go-backend/internal/proofscan"
 	"github.com/iqbal-hamdani/go-backend/internal/repository"
 	"github.com/iqbal-hamdani/go-backend/internal/server"
 	"github.com/iqbal-hamdani/go-backend/internal/service"
 	"github.com/iqbal-hamdani/go-backend/internal/storage"
+	"github.com/iqbal-hamdani/go-backend/internal/worker"
 	"github.com/iqbal-hamdani/go-backend/pkg/auth"
 	"github.com/iqbal-hamdani/go-backend/pkg/logger"
 )
@@ -83,9 +86,25 @@ func run() error {
 	billSvc := service.NewBillService(billRepo)
 	billHandler := handler.NewBillHandler(billSvc, tokenManager)
 
-	// Payment tracking module.
+	// Object storage. Proof files live in a private MinIO bucket and are served
+	// through short-lived presigned URLs; the API never proxies file bytes. It is
+	// wired before the payment module because a payment can carry a proof.
+	objectStore, err := storage.NewMinioStore(cfg.StorageEndpoint, cfg.StoragePublicEndpoint, cfg.StorageAccessKey, cfg.StorageSecretKey, cfg.StorageBucket, cfg.StorageUseSSL, cfg.StoragePublicUseSSL)
+	if err != nil {
+		return err
+	}
+	if err := objectStore.EnsureBucket(ctx); err != nil {
+		return err
+	}
+
+	// Payment module: owner-recorded payments and tenant-submitted payment proofs
+	// both land in `payments`, distinguished by status.
 	paymentRepo := repository.NewPaymentRepository(pool)
-	paymentSvc := service.NewPaymentService(paymentRepo)
+	paymentProofRepo := repository.NewPaymentProofRepository(pool)
+	paymentSvc := service.NewPaymentService(
+		paymentRepo, paymentProofRepo, objectStore,
+		time.Duration(cfg.StorageProofPresignTTLMinutes)*time.Minute,
+	)
 	paymentHandler := handler.NewPaymentHandler(paymentSvc, tokenManager)
 
 	// Dashboard module.
@@ -105,23 +124,28 @@ func run() error {
 	tenantPortalSvc := service.NewTenantPortalService(tenantPortalRepo, gatewayRepo, gatewayProvider, cfg.PaymentGatewayReturnURL)
 	tenantPortalHandler := handler.NewTenantPortalHandler(tenantPortalSvc, tokenManager)
 
-	// Manual payment-proof review module (Module 10). Proof files live in a
-	// private object store (MinIO in local dev, provisioned by docker-compose).
-	objectStore, err := storage.NewMinioStore(cfg.StorageEndpoint, cfg.StorageAccessKey, cfg.StorageSecretKey, cfg.StorageBucket, cfg.StorageUseSSL)
-	if err != nil {
-		return err
-	}
-	if err := objectStore.EnsureBucket(ctx); err != nil {
-		return err
-	}
-	manualPaymentRepo := repository.NewManualPaymentSubmissionRepository(pool)
-	manualPaymentSvc := service.NewManualPaymentService(
-		manualPaymentRepo, paymentRepo, tenantPortalRepo, objectStore,
-		time.Duration(cfg.StorageProofPresignTTLMinutes)*time.Minute,
-	)
-	manualPaymentHandler := handler.NewManualPaymentHandler(manualPaymentSvc, tokenManager)
+	// Direct-upload module: presigned POST policies so frontends upload images
+	// straight to the object store (the API never proxies file bytes).
+	uploadSvc := service.NewUploadService(objectStore, time.Duration(cfg.StorageUploadPresignTTLMinutes)*time.Minute)
+	uploadHandler := handler.NewUploadHandler(uploadSvc, tokenManager)
 
-	router := server.NewRouter(cfg, healthHandler, userHandler, authHandler, roomHandler, tenantHandler, onboardingHandler, billHandler, paymentHandler, dashboardHandler, tenantPortalHandler, manualPaymentHandler)
+	// Background AI scan of submitted payment proofs. It only ever writes a
+	// recommendation onto the proof row — verifying a payment stays a human action.
+	proofScanWorker := worker.NewProofScanWorker(
+		paymentProofRepo,
+		proofscan.New(cfg.ProofScanner),
+		time.Duration(cfg.ProofScanIntervalSecond)*time.Second,
+		cfg.ProofScanBatch,
+		cfg.ProofScanMaxAttempts,
+	)
+	var workers sync.WaitGroup
+	workers.Add(1)
+	go func() {
+		defer workers.Done()
+		proofScanWorker.Run(ctx)
+	}()
+
+	router := server.NewRouter(cfg, healthHandler, userHandler, authHandler, roomHandler, tenantHandler, onboardingHandler, billHandler, paymentHandler, dashboardHandler, tenantPortalHandler, uploadHandler)
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
@@ -144,5 +168,9 @@ func run() error {
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	return srv.Shutdown(shutdownCtx)
+	err = srv.Shutdown(shutdownCtx)
+	// ctx is already cancelled here, so the worker loop is on its way out; wait for
+	// any in-flight scan to finish writing back before the pool closes.
+	workers.Wait()
+	return err
 }

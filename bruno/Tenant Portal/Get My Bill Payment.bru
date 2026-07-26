@@ -1,0 +1,40 @@
+meta {
+  name: Get My Bill Payment
+  type: http
+  seq: 8
+}
+
+get {
+  url: {{base_url}}/tenant/bills/{{tenant_first_bill_id}}/payment
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{tenant_access_token}}
+}
+
+tests {
+  test("returns the latest payment for the bill", function () {
+    expect(res.getStatus()).to.equal(200);
+    expect(res.getBody().data.bill_id).to.equal(bru.getEnvVar("tenant_first_bill_id"));
+    expect(res.getBody().data.status).to.be.oneOf(["pending_review", "verified", "rejected"]);
+  });
+}
+
+docs {
+  Returns the most recent payment for one of the tenant's own bills, in ANY status.
+
+  This is what drives the portal's per-bill state: "under review", "rejected —
+  here is why", or "paid". A rejected payment carries review_reason and
+  review_notes so the tenant knows what to correct before re-submitting.
+
+  The embedded proof includes the AI scan state (ai_status) but the object key is
+  never serialized; the presigned view URL is issued on read.
+
+  Returns 404 NOT_FOUND when the bill has no payment yet, does not exist, or
+  belongs to another tenant (BR-002) — the three are deliberately
+  indistinguishable.
+
+  tenant_id and owner_id come from the tenant token. Requires a tenant access token.
+}

@@ -13,6 +13,7 @@ get {
 params:query {
   page: 1
   limit: 20
+  ~status: verified
 }
 
 auth:bearer {
@@ -27,13 +28,22 @@ tests {
     expect(res.getBody().data).to.have.property("page");
     expect(res.getBody().data).to.have.property("limit");
   });
+
+  test("without ?status the history is settled payments only", function () {
+    res.getBody().data.payments.forEach(function (p) {
+      expect(p.status).to.equal("verified");
+    });
+  });
 }
 
 docs {
-  Returns a paginated list of the authenticated tenant's successful payments —
-  their payment history (Module 08).
+  Returns a paginated list of the authenticated tenant's payment history.
 
   Query params:
+  - status: verified | pending_review | rejected.
+    DEFAULTS TO "verified" when omitted — a proof still awaiting the owner's review
+    must not read as "paid" in the tenant's history. Pass ?status=pending_review to
+    see outstanding claims.
   - page, limit (default 1 / 20, max limit 100)
 
   tenant_id and owner_id are derived from the tenant token (BR-002); the list only

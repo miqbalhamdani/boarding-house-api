@@ -6,8 +6,9 @@ package model
 //
 // The room/tenant/bill counts reflect current state; paid_bills_this_month and
 // collected_amount_this_month are scoped to the requested calendar month and
-// count only successful payments (BR-031, dashboard rule: gateway pending does
-// not count as collected).
+// count only verified payments (BR-031, dashboard rule: gateway pending does not
+// count as collected, and neither does a tenant proof still awaiting review).
+// pending_payment_reviews is the current review-queue depth, not month-bound.
 type DashboardSummary struct {
 	TotalRooms               int `json:"total_rooms"`
 	AvailableRooms           int `json:"available_rooms"`
@@ -18,6 +19,7 @@ type DashboardSummary struct {
 	GatewayPendingBills      int `json:"gateway_pending_bills"`
 	PaidBillsThisMonth       int `json:"paid_bills_this_month"`
 	CollectedAmountThisMonth int `json:"collected_amount_this_month"`
+	PendingPaymentReviews    int `json:"pending_payment_reviews"`
 }
 
 // DashboardView is the enriched owner overview returned by

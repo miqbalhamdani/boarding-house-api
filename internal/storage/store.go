@@ -16,11 +16,23 @@ import (
 // MaxProofFileSize bounds a single uploaded proof file (5 MB).
 const MaxProofFileSize = 5 * 1024 * 1024
 
+// Top-level folders inside the shared application bucket. The upload category
+// selects the folder, so every kind of file gets its own tree and unrelated
+// objects never land under payment-proofs/. These names are part of the stored
+// object keys: renaming one orphans the keys already persisted in the database.
+const (
+	FolderPaymentProofs = "payment-proofs"
+	FolderRoomPhotos    = "room-photos"
+	FolderImages        = "images"
+)
+
 // Validation errors, mapped by callers to VALIDATION_ERROR responses.
 var (
 	ErrUnsupportedContentType = errors.New("unsupported file type: only JPEG, PNG and WebP images are allowed")
 	ErrFileTooLarge           = errors.New("file exceeds the 5MB maximum size")
 	ErrEmptyFile              = errors.New("file is empty")
+	// ErrObjectNotFound is returned by Stat when the key does not exist.
+	ErrObjectNotFound = errors.New("object not found")
 )
 
 // allowedProofContentTypes maps an accepted sniffed MIME type to the file
@@ -33,15 +45,43 @@ var allowedProofContentTypes = map[string]string{
 	"image/webp": "webp",
 }
 
-// Store is the private object-storage dependency Module 10 relies on.
+// ObjectInfo describes an existing object, as reported by Stat.
+type ObjectInfo struct {
+	Size        int64
+	ContentType string
+}
+
+// Store is the private object-storage dependency the upload and manual-payment
+// modules rely on.
 type Store interface {
 	// Put uploads content under key with the given content type.
 	Put(ctx context.Context, key string, content io.Reader, size int64, contentType string) error
 	// PresignGet returns a short-lived signed URL for viewing the object.
 	PresignGet(ctx context.Context, key string, ttl time.Duration) (string, error)
+	// PresignPost returns a browser-usable POST URL and form fields locked to an
+	// exact key, exact content type and a 1..maxSize byte length range, so the
+	// frontend can upload directly to the object store without credentials.
+	PresignPost(ctx context.Context, key, contentType string, maxSize int64, ttl time.Duration) (url string, fields map[string]string, err error)
+	// Stat returns size and content type for an existing object, or
+	// ErrObjectNotFound when the key does not exist.
+	Stat(ctx context.Context, key string) (*ObjectInfo, error)
 	// Remove best-effort deletes an object (used to clean up an orphaned row
 	// when an upload fails after the DB insert).
 	Remove(ctx context.Context, key string) error
+}
+
+// ExtensionForContentType returns the object-key extension for an allowed image
+// content type. The allow-list is the same one DetectAndValidate enforces:
+// anything not present (SVG, executables, octet-stream, …) is rejected.
+func ExtensionForContentType(contentType string) (string, bool) {
+	ext, ok := allowedProofContentTypes[contentType]
+	return ext, ok
+}
+
+// AllowedContentType reports whether contentType is in the image allow-list.
+func AllowedContentType(contentType string) bool {
+	_, ok := allowedProofContentTypes[contentType]
+	return ok
 }
 
 // DetectAndValidate sniffs the real content type from the file bytes (never the
@@ -85,10 +125,21 @@ func isWebP(content []byte) bool {
 		string(content[8:12]) == "WEBP"
 }
 
-// ProofObjectKey builds the server-generated object key. The tenant's original
-// filename is never used.
+// OwnerUploadKey builds the server-generated key for an owner upload. folder is
+// the category's top-level folder (see FolderPaymentProofs and friends). The
+// caller's original filename is never used; id is a server-generated UUID so
+// keys cannot be guessed or overwritten.
 //
-//	owners/{owner_id}/payment-proofs/{submission_id}/proof.{ext}
-func ProofObjectKey(ownerID, submissionID, ext string) string {
-	return fmt.Sprintf("owners/%s/payment-proofs/%s/proof.%s", ownerID, submissionID, ext)
+//	{folder}/owners/{owner_id}/{id}.{ext}
+func OwnerUploadKey(folder, ownerID, id, ext string) string {
+	return fmt.Sprintf("%s/owners/%s/%s.%s", folder, ownerID, id, ext)
+}
+
+// TenantUploadKey builds the server-generated key for a tenant upload. The
+// token-derived owner/tenant prefix is the isolation guarantee: a tenant can
+// only ever be issued (and later reference) keys under their own prefix.
+//
+//	{folder}/owners/{owner_id}/tenants/{tenant_id}/{id}.{ext}
+func TenantUploadKey(folder, ownerID, tenantID, id, ext string) string {
+	return fmt.Sprintf("%s/owners/%s/tenants/%s/%s.%s", folder, ownerID, tenantID, id, ext)
 }

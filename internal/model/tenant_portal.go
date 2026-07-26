@@ -27,10 +27,13 @@ type TenantListBillsFilter struct {
 	Limit  int
 }
 
-// TenantListPaymentsFilter carries query params for GET /tenant/payments.
+// TenantListPaymentsFilter carries query params for GET /tenant/payments. An
+// empty Status is resolved to `verified` by the service, so the tenant's payment
+// history shows settled payments unless they explicitly ask for pending claims.
 type TenantListPaymentsFilter struct {
-	Page  int
-	Limit int
+	Status string
+	Page   int
+	Limit  int
 }
 
 // PayBillInput is the body for POST /tenant/bills/{bill_id}/pay. provider is

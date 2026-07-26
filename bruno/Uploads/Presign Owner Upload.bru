@@ -1,0 +1,58 @@
+meta {
+  name: Presign Owner Upload
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{base_url}}/owner/uploads/presign
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{owner_access_token}}
+}
+
+body:json {
+  {
+    "category": "room-photo",
+    "content_type": "image/jpeg"
+  }
+}
+
+tests {
+  test("returns a presigned POST policy", function () {
+    expect(res.getStatus()).to.equal(200);
+    expect(res.getBody().data.object_key).to.be.a("string");
+    expect(res.getBody().data.upload_url).to.be.a("string");
+    expect(res.getBody().data.fields).to.be.an("object");
+  });
+  test("object key is scoped to the category folder and the owner prefix", function () {
+    expect(res.getBody().data.object_key).to.match(/^room-photos\/owners\/[^/]+\/[^/]+$/);
+  });
+}
+
+script:post-response {
+  if (res.getStatus() === 200) {
+    bru.setEnvVar("owner_upload_object_key", res.getBody().data.object_key);
+    bru.setEnvVar("owner_upload_url", res.getBody().data.upload_url);
+  }
+}
+
+docs {
+  Owner requests a presigned POST policy for uploading an image directly to the
+  object store. Categories allowed for owners: room-photo, image, payment-proof.
+
+  Each category lands in its own top-level folder of the shared bucket, and the
+  owner key carries NO tenant segment:
+  - room-photo   -> room-photos/owners/{owner}/{uuid}.{ext}
+  - image        -> images/owners/{owner}/{uuid}.{ext}
+  - payment-proof-> payment-proofs/owners/{owner}/{uuid}.{ext}
+
+  Switch category to payment-proof when recording a tenant's payment on their
+  behalf, then feed the saved key into "Manual Payment Proof / Owner Submit
+  Payment Proof". See "Presign Tenant Upload" for the follow-up curl upload.
+
+  Saves {{owner_upload_object_key}} and {{owner_upload_url}}.
+}
